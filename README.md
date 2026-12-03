@@ -1,6 +1,6 @@
 # Codex Usage Widget
 
-**See how much Codex quota you have left and when it resets, right from your desktop.**
+**See how much quota you have left and when it resets, right from your desktop.**
 
 [Download from GitHub Releases](https://github.com/kaveesha-neth/agent-usage/releases) · [Linux setup](#linux-gnome-extension) · [Windows setup](#windows) · [Privacy](#privacy-and-data)
 
@@ -12,13 +12,13 @@
   <em>GNOME extension shown with sample quota data.</em>
 </p>
 
-- **Linux:** See `5h` and `W` quota in the GNOME top bar. Click for progress bars, local reset times, and live countdowns.
+- **Linux:** Choose Codex (ChatGPT) or Claude Code. See `5h` and `W` quota in the GNOME top bar. Click for progress bars, local reset times, and live countdowns.
 - **Windows:** Keep a desktop widget in view, with an optional taskbar ring and hover details.
-- **Both:** Read reported quota from the official Codex CLI. No model requests, API key, or estimated message counts. Both have a demo mode.
+- **Both:** Show CLI-reported subscription quota and include a demo mode.
 
 ## Linux (GNOME extension)
 
-**Supported desktop:** Ubuntu 26.04, GNOME Shell 50 on Wayland, x86‑64. The release includes the extension and its helper. You don't need `sudo`, Go, .NET, or other development tools to install it.
+**Desktop requirements:** x86‑64 Linux with GNOME Shell 46–50, including Ubuntu 24.04 LTS, Ubuntu 26.04 LTS, and Debian 13 with GNOME. The release includes the extension and its helper. You can install it as a regular user without Go or .NET.
 
 ### Install or upgrade
 
@@ -34,7 +34,9 @@ The installer enables the extension for your user. Log out and back in if prompt
 
 ### Connect your account or try demo mode
 
-Live quotas require the official [Codex CLI](https://developers.openai.com/codex/cli) signed in with a ChatGPT account, not an API key. If the extension can't find the CLI, open **Preferences** and set the path to its executable. You can also turn on **Demo mode** in **Preferences** to try the extension without the CLI.
+- **Codex (ChatGPT)** is the default. Use the official Codex CLI signed in with your ChatGPT account. If the extension can't find the CLI, set its executable path in **Preferences**.
+- **Claude Code** uses your existing Claude.ai sign-in and requires a Pro, Max, or Ultra subscription. Open **Preferences → Usage source → Claude Code**, use **Copy setting**, and add the `statusLine` entry to your Claude Code settings. The widget shows quota after a regular interactive CLI turn supplies its first report. See the [Claude Code setup steps](Source/linux/README.md#set-up-claude-code).
+- **Demo mode** shows sample quotas and works without a CLI.
 
 ### Uninstall
 
@@ -44,7 +46,7 @@ From the extracted `codex-usage-linux-x64` folder (re-extract the archive if nee
 ./install.sh --uninstall
 ```
 
-This removes the extension and its helper. It keeps your preferences and quota cache for a future reinstall and does not remove the Codex CLI.
+This removes the extension and its helper while retaining widget preferences and quota caches. If you configured the Claude status line, remove the recorder command from your Claude Code settings.
 
 See the [Linux guide](Source/linux/README.md) for build and troubleshooting details.
 
@@ -99,8 +101,8 @@ The mock is permanently marked **DEMO**, does not start the app server, and neve
 
 ## Privacy and data
 
-The widget uses the CLI's managed account through its local app-server process. It reads account and rate-limit data; sign-in, cancel sign-in, and sign-out run only when you select those actions. Sign-out affects the shared CLI session. The transport blocks model turns, reset-credit consumption, purchases, API-key login, and email actions. The official usage dashboard opens only when selected; the widget does not scrape it.
+Codex uses its local app-server process for account and rate-limit data. Sign-in, cancel sign-in, and sign-out run only when selected. Sign-out affects the shared CLI session. Claude Code sends quota figures and reset times through its local status line. Both modes open the provider's usage dashboard when selected.
 
-The local cache contains quota fields, a fetch time, and a one-way account fingerprint, not credentials or raw account payloads. Windows stores settings and cache in `%LOCALAPPDATA%\CodexUsageWidget`. Linux stores settings in GNOME and the cache under `$XDG_CACHE_HOME/codex-usage-widget` (default: `~/.cache/codex-usage-widget`).
+The local caches contain quota fields and the report time. The Codex cache also contains a one-way account fingerprint. Claude Code manages its own authentication. Windows stores settings and cache in `%LOCALAPPDATA%\CodexUsageWidget`. Linux stores settings in GNOME and the caches under `$XDG_CACHE_HOME/codex-usage-widget` (default `~/.cache/codex-usage-widget`).
 
 This is an unofficial project. It is not made or endorsed by OpenAI. See the [license](LICENSE) and [third-party notices](Notices/).

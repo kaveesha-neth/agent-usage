@@ -299,7 +299,7 @@ func (m *monitor) poll(ctx context.Context) error {
 	if len(snapshot.Buckets) == 0 {
 		detail = "No quota buckets were returned by this account."
 	}
-	saveCache(m.cache, key, snapshot)
+	_ = saveCache(m.cache, key, snapshot)
 	m.publish(view{Snapshot: snapshot, Connection: "Connected", Detail: detail, Plan: plan})
 	return nil
 }

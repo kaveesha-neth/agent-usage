@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
   <schema id="org.gnome.shell.extensions.codex-usage" path="/org/gnome/shell/extensions/codex-usage/">
+    <key name="provider" type="s">
+      <choices>
+        <choice value="codex"/>
+        <choice value="claude"/>
+      </choices>
+      <default>'codex'</default>
+      <summary>CLI usage shown in the indicator</summary>
+    </key>
     <key name="demo-mode" type="b">
       <default>false</default>
       <summary>Show synthetic quota</summary>

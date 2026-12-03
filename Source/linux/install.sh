@@ -19,7 +19,7 @@ if (( EUID == 0 )); then
     exit 1
 fi
 if ! command -v gnome-extensions >/dev/null; then
-    printf 'This package is for GNOME Shell 50. The GNOME Extensions tool was not found.\n' >&2
+    printf 'The GNOME Extensions tool was not found. This package requires GNOME Shell 46–50.\n' >&2
     exit 1
 fi
 
@@ -58,8 +58,8 @@ if [[ $(uname -sm) != 'Linux x86_64' ]]; then
     exit 1
 fi
 shell_version=$(gnome-extensions version)
-if [[ ! $shell_version =~ (^|[[:space:]])50([.]|$) ]]; then
-    printf 'This release supports GNOME Shell 50; found %s.\n' "$shell_version" >&2
+if [[ ! $shell_version =~ (^|[[:space:]])(4[6-9]|50)([.]|$) ]]; then
+    printf 'This release supports GNOME Shell 46–50; found %s.\n' "$shell_version" >&2
     exit 1
 fi
 

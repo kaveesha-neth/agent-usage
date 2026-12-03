@@ -8,6 +8,8 @@ Gio._promisify(Gio.Subprocess.prototype, 'wait_async', 'wait_finish');
 
 const protocolVersion = 1;
 const maximumFrame = 2 * 1024 * 1024;
+export const helperPath = GLib.build_filenamev([GLib.get_user_data_dir(), 'codex-usage-widget',
+    'bin', 'codex-usage-helper']);
 
 function timer(milliseconds, callback) {
     return GLib.timeout_add(GLib.PRIORITY_DEFAULT, milliseconds, () => {

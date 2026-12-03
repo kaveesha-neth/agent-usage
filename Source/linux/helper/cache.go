@@ -41,18 +41,23 @@ func loadCache(path, key string, now time.Time) *usageSnapshot {
 	return cache.Snapshot
 }
 
-func saveCache(path, key string, snap *usageSnapshot) {
+func saveCache(path, key string, snap *usageSnapshot) error {
 	directory := filepath.Dir(path)
-	if os.MkdirAll(directory, 0o700) != nil {
-		return
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return err
 	}
 	file, err := os.CreateTemp(directory, ".usage-cache-*")
 	if err != nil {
-		return
+		return err
 	}
 	defer os.Remove(file.Name())
 	err = json.NewEncoder(file).Encode(cachedUsage{1, key, snap})
-	if closeErr := file.Close(); err == nil && closeErr == nil {
-		_ = os.Rename(file.Name(), path)
+	closeErr := file.Close()
+	if err != nil {
+		return err
 	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(file.Name(), path)
 }

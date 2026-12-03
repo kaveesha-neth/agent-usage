@@ -36,6 +36,7 @@ schema=org.gnome.shell.extensions.codex-usage
 installed="$XDG_DATA_HOME/gnome-shell/extensions/$uuid"
 helper="$XDG_DATA_HOME/codex-usage-widget/bin/codex-usage-helper"
 cache="$XDG_CACHE_HOME/codex-usage-widget/usage-cache.json"
+claude_cache="$XDG_CACHE_HOME/codex-usage-widget/claude-usage-cache.json"
 fake="$stage/fake-codex"
 shell_pid=
 cleanup() {
@@ -75,6 +76,7 @@ start_shell() {
 shell_ready() { gnome-extensions list >/dev/null 2>&1; }
 active() { gnome-extensions info "$uuid" 2>/dev/null | grep -q 'State: ACTIVE'; }
 helper_pid() { pgrep -f "^$helper --codex $fake\$"; }
+claude_helper_pid() { pgrep -f "^$helper --claude\$"; }
 helper_stopped() { ! kill -0 "$1" 2>/dev/null; }
 valid_cache() {
     node -e 'const b = require(process.argv[1]).snapshot.buckets.find(b => b.id === "codex");
@@ -94,6 +96,7 @@ start_shell --automation-script "$(dirname -- "$script")/../linux/tests/popover.
 wait_for active
 wait_for test -f "$stage/demo-popover-ok"
 test ! -e "$cache"
+test ! -e "$claude_cache"
 
 install -m 700 -- "$(dirname -- "$script")/../linux/tests/fake-codex.mjs" "$fake.mjs"
 ln -s -- "$fake.mjs" "$fake"
@@ -101,6 +104,22 @@ gsettings --schemadir "$installed/schemas" set "$schema" codex-path "$fake"
 gsettings --schemadir "$installed/schemas" set "$schema" demo-mode false
 wait_for valid_cache
 wait_for test -f "$stage/live-popover-ok"
+pid=$(helper_pid)
+gsettings --schemadir "$installed/schemas" set "$schema" provider claude
+wait_for helper_stopped "$pid"
+wait_for test -f "$stage/claude-waiting-ok"
+claude_pid=$(claude_helper_pid)
+node -e 'const now = Math.floor(Date.now() / 1000);
+  console.log(JSON.stringify({rate_limits: {
+    five_hour: {used_percentage: 28.5, resets_at: now + 3600},
+    seven_day: {used_percentage: 100, resets_at: now + 86400},
+  }}));' | "$helper" --record-claude-usage
+wait_for test -f "$stage/claude-popover-ok"
+test -s "$claude_cache"
+valid_cache
+gsettings --schemadir "$installed/schemas" set "$schema" provider codex
+wait_for helper_stopped "$claude_pid"
+wait_for helper_pid >/dev/null
 pid=$(helper_pid)
 kill -TERM "$pid"
 wait_for helper_stopped "$pid"
@@ -118,9 +137,10 @@ pid=$(helper_pid)
 test ! -d "$installed"
 test ! -e "$helper"
 test -s "$cache"
+test -s "$claude_cache"
 if gsettings get org.gnome.shell enabled-extensions | grep -Fq "'$uuid'"; then
     printf 'Uninstall left an enabled extension entry.\n' >&2
     exit 1
 fi
 wait_for helper_stopped "$pid"
-printf 'GNOME Shell install, popover, demo, live bridge, restart, upgrade, and uninstall passed.\n'
+printf 'GNOME Shell install, popover, demo, Codex and Claude bridges, restart, upgrade, and uninstall passed.\n'

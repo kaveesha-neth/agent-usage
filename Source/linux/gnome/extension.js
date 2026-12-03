@@ -5,21 +5,26 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import {BarLevel} from 'resource:///org/gnome/shell/ui/barLevel.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {HelperClient, IncompatibleHelper} from './helper.js';
+import {HelperClient, IncompatibleHelper, helperPath} from './helper.js';
 import {accountAction, countdown, isStale, makeDemo, panelWindows, percent,
     quotaLevel, quotaSections, remainingForWindow, resetLabel} from './usage.js';
 
-const usageDashboard = 'https://chatgpt.com/codex/settings/usage';
+const codexDashboard = 'https://chatgpt.com/codex/settings/usage';
+const claudeDashboard = 'https://claude.ai/settings/usage';
 const updatedTime = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit'});
+const shellMajor = Number.parseInt(Config.PACKAGE_VERSION, 10);
 
-function box(parent, styleClass, orientation = Clutter.Orientation.VERTICAL) {
-    const actor = new St.BoxLayout({style_class: styleClass, orientation, x_expand: true});
-    parent.add_child(actor);
+function box(parent, styleClass, vertical = true) {
+    const direction = shellMajor < 48 ? {vertical} :
+        {orientation: vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL};
+    const actor = new St.BoxLayout({style_class: styleClass, x_expand: true, ...direction});
+    parent?.add_child(actor);
     return actor;
 }
 
@@ -45,6 +50,8 @@ export default class CodexUsageExtension extends Extension {
         this._settings = this.getSettings();
         this._button = new PanelMenu.Button(0.0, 'Codex Usage');
         const panel = new St.BoxLayout({style_class: 'codex-usage-indicator'});
+        this._providerLabel = new St.Label({text: 'Claude', y_align: Clutter.ActorAlign.CENTER});
+        panel.add_child(this._providerLabel);
         this._demoLabel = new St.Label({text: 'DEMO', y_align: Clutter.ActorAlign.CENTER});
         panel.add_child(this._demoLabel);
         this._meters = panelWindows.map(window => {
@@ -63,8 +70,8 @@ export default class CodexUsageExtension extends Extension {
 
         const menu = this._button.menu;
         const heading = box(staticItem(menu, 'codex-usage-header'), 'codex-usage-heading-group');
-        const titleRow = box(heading, 'codex-usage-title-row', Clutter.Orientation.HORIZONTAL);
-        label(titleRow, 'Codex Usage', 'codex-usage-heading', {x_expand: true});
+        const titleRow = box(heading, 'codex-usage-title-row', false);
+        this._title = label(titleRow, '', 'codex-usage-heading', {x_expand: true});
         this._demoBadge = label(titleRow, 'DEMO', 'codex-usage-demo-badge', {y_align: Clutter.ActorAlign.CENTER});
         this._status = label(heading, '', 'codex-usage-secondary');
 
@@ -72,8 +79,7 @@ export default class CodexUsageExtension extends Extension {
         const scroll = new St.ScrollView({style_class: 'codex-usage-scroll',
             x_expand: true, reactive: true, overlay_scrollbars: true,
             hscrollbar_policy: St.PolicyType.NEVER});
-        this._details = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL,
-            style_class: 'codex-usage-details'});
+        this._details = box(null, 'codex-usage-details');
         scroll.set_child(this._details);
         detailsItem.add_child(scroll);
         this._notice = staticItem(menu, 'codex-usage-notice');
@@ -82,7 +88,8 @@ export default class CodexUsageExtension extends Extension {
         this._signIn = menu.addAction('Sign in with ChatGPT', () => this._send('sign-in'), 'avatar-default-symbolic');
         this._cancelSignIn = menu.addAction('Cancel sign-in', () => this._send('cancel-sign-in'), 'process-stop-symbolic');
         menu.addAction('Refresh', () => this._refresh(), 'view-refresh-symbolic');
-        menu.addAction('Usage dashboard', () => this._openUrl(usageDashboard), 'web-browser-symbolic');
+        menu.addAction('Usage dashboard',
+            () => this._openUrl(this._claude ? claudeDashboard : codexDashboard), 'web-browser-symbolic');
         menu.addAction('Preferences', () => this.openPreferences(), 'preferences-system-symbolic');
         this._account = new PopupMenu.PopupSubMenuMenuItem('Account', true);
         this._account.icon.icon_name = 'avatar-default-symbolic';
@@ -116,6 +123,7 @@ export default class CodexUsageExtension extends Extension {
         this._settings = null;
         this._button?.destroy();
         this._button = this._details = this._meters = this._demoLabel = null;
+        this._providerLabel = this._title = null;
         this._stale = null;
         this._status = this._notice = this._errorLabel = this._view = this._countdowns = this._demoBadge = null;
         this._signIn = this._cancelSignIn = this._signOut = this._account = null;
@@ -124,6 +132,9 @@ export default class CodexUsageExtension extends Extension {
     _switchMode() {
         this._stopHelper();
         this._failures = 0;
+        this._claude = this._settings.get_string('provider') === 'claude';
+        this._providerLabel.visible = this._claude;
+        this._title.text = this._claude ? 'Claude Code usage' : 'Codex Usage';
         this._demo = this._settings.get_boolean('demo-mode');
         this._error = null;
         this._render(this._demo ? makeDemo() :
@@ -147,12 +158,15 @@ export default class CodexUsageExtension extends Extension {
         await this._closing;
         if (!this._button || this._demo || this._client)
             return;
-        const executable = GLib.build_filenamev([GLib.get_user_data_dir(), 'codex-usage-widget',
-            'bin', 'codex-usage-helper']);
         const codexPath = this._settings.get_string('codex-path');
+        const argv = [helperPath];
+        if (this._claude)
+            argv.push('--claude');
+        else if (codexPath)
+            argv.push('--codex', codexPath);
         let client;
         try {
-            client = new HelperClient(codexPath ? [executable, '--codex', codexPath] : [executable]);
+            client = new HelperClient(argv);
         } catch {
             this._render({...this._view, connection: 'Helper unavailable', stale: true,
                 detail: 'Install or repair the Linux helper, then choose Refresh.'});
@@ -241,7 +255,7 @@ export default class CodexUsageExtension extends Extension {
 
     _updateActions() {
         const available = Boolean(this._client?.ready) && !this._busy;
-        const action = accountAction(this._view);
+        const action = this._claude ? null : accountAction(this._view);
         this._signIn.visible = action === 'sign-in';
         this._cancelSignIn.visible = action === 'cancel';
         this._account.visible = action === 'manage';
@@ -278,7 +292,7 @@ export default class CodexUsageExtension extends Extension {
         this._details.destroy_all_children();
         this._countdowns = [];
         const sections = quotaSections(view.snapshot);
-        if (sections.length === 0 || (view.connection !== 'Connected' && !view.demo))
+        if (view.detail && (sections.length === 0 || (view.connection !== 'Connected' && !view.demo)))
             label(this._details, view.detail, 'codex-usage-secondary');
         for (const {title, rows, main} of sections) {
             const section = box(this._details, 'codex-usage-quota-section');
@@ -297,7 +311,7 @@ export default class CodexUsageExtension extends Extension {
     _addQuotaRow(section, {title, remainingPercent, resetsAt}) {
         const level = quotaLevel(remainingPercent);
         const row = box(section, 'codex-usage-quota-card');
-        const heading = box(row, 'codex-usage-quota-heading', Clutter.Orientation.HORIZONTAL);
+        const heading = box(row, 'codex-usage-quota-heading', false);
         label(heading, title, 'codex-usage-quota-title', {x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         label(heading, remainingPercent === null ? 'Unavailable' : `${percent(remainingPercent)} left`,
             `codex-usage-quota-value codex-usage-value-${level}`, {y_align: Clutter.ActorAlign.CENTER});
@@ -306,7 +320,7 @@ export default class CodexUsageExtension extends Extension {
             row.add_child(new BarLevel({style_class: `codex-usage-progress codex-usage-progress-${level}`,
                 value: remainingPercent / 100, x_expand: true, accessible_name: `${title}, quota remaining`}));
         }
-        const timing = box(row, 'codex-usage-timing', Clutter.Orientation.HORIZONTAL);
+        const timing = box(row, 'codex-usage-timing', false);
         label(timing, resetLabel(resetsAt), 'codex-usage-secondary', {x_expand: true});
         if (resetsAt !== null) {
             const clock = label(timing, '', 'codex-usage-countdown');
@@ -328,7 +342,7 @@ export default class CodexUsageExtension extends Extension {
         }
         const quotas = this._meters.map(({name, remaining}) => remaining === null ?
             `${name} quota unavailable` : `${name} quota ${percent(remaining)} remaining`);
-        const accessibleName = ['Codex Usage', this._demo && 'Demo', ...quotas, stale && 'Stale']
+        const accessibleName = [this._title.text, this._demo && 'Demo', ...quotas, stale && 'Stale']
             .filter(Boolean).join(', ');
         if (this._button.accessible_name !== accessibleName)
             this._button.accessible_name = accessibleName;

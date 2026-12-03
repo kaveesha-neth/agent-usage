@@ -1,7 +1,7 @@
 {
   "uuid": "codex-usage@agent-usage",
   "name": "Codex Usage",
-  "description": "Managed ChatGPT Codex quota in the GNOME top bar.",
-  "shell-version": ["50"],
+  "description": "Codex or Claude Code quota in the GNOME top bar.",
+  "shell-version": ["46", "47", "48", "49", "50"],
   "settings-schema": "org.gnome.shell.extensions.codex-usage"
 }

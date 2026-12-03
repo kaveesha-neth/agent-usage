@@ -79,6 +79,21 @@ export async function run() {
     menu.close();
     GLib.file_set_contents(`${stage}/live-popover-ok`, 'ok');
 
+    await waitFor(() => extension._view?.connection === 'Waiting for Claude Code');
+    menu.open();
+    await checkBars(menu, [], '');
+    check(extension._providerLabel.visible && extension._title.text === 'Claude Code usage' &&
+        !extension._account.visible && !extension._signIn.visible && !extension._cancelSignIn.visible,
+        'Claude shows its provider name and uses CLI account management');
+    GLib.file_set_contents(`${stage}/claude-waiting-ok`, 'ok');
+
+    await waitFor(() => extension._view?.snapshot);
+    await checkBars(menu, [0.715, 0], '71.5% left,0% left');
+    check(extension._meters.map(meter => meter.value.text).join(',') === '5h 71.5%,W 0%',
+        'Claude reports the same quota in the top bar and the popover');
+    menu.close();
+    GLib.file_set_contents(`${stage}/claude-popover-ok`, 'ok');
+
     // Stay alive while the outer smoke test exercises restart and uninstall.
     await new Promise(() => {});
 }

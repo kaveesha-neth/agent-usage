@@ -47,7 +47,19 @@ On Ubuntu 26.04.1 x86-64 with GNOME Shell 50.1 / Wayland:
 - The bundle also reached **Sign in required** with official Codex CLI 0.170.0
   and an empty `CODEX_HOME`; no live account was used for that check.
 
-Still to check on a regular desktop before publishing:
+### Claude Code provider
+
+Verified on Ubuntu 26.04.1 x86-64 with GNOME Shell 50.1. The Go tests,
+including the race detector, passed. The helper integration and isolated
+GNOME smoke test used sample Claude Code status-line payloads to verify
+provider switching, both quota values including zero remaining, separate
+caches, and the waiting state. The Preferences selector saved the provider,
+and the copied JSON contained the packaged helper's command.
+
+- [ ] Compare reported Claude Code quotas with a signed-in account's usage dashboard.
+- [ ] Run the extension on Ubuntu 24.04 and Debian 13 with GNOME.
+
+### Desktop checks before publishing
 
 - [ ] Verify the top-bar rings, popover, preferences, keyboard navigation, and
   display scaling.

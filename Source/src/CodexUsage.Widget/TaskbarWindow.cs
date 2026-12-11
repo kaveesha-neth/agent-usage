@@ -19,6 +19,11 @@ internal sealed class TaskbarWindow : Window
     private readonly Preferences prefs;
     private readonly TextBlock percentage = new() { Foreground = Brushes.White, FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
     private readonly Path arc = new() { Stroke = new SolidColorBrush(Color.FromRgb(79, 159, 133)), StrokeThickness = 4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+    private readonly TextBlock claudePercentage = new() { Foreground = Brushes.White, FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Path claudeArc = new() { StrokeThickness = 4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+    private MonitorView claudeView = new(null, "Connecting", false, "", null);
+    private bool showingClaude;
+    private readonly Border providerGap = new();
     private readonly Window detail;
     private readonly StackPanel entries = new();
     private MonitorView view = new(null, "Connecting", false, "", null);
@@ -29,13 +34,22 @@ internal sealed class TaskbarWindow : Window
     public TaskbarWindow(Preferences prefs, Action openSettings)
     {
         this.prefs = prefs;
-        Width = 100; Height = 36; WindowStyle = WindowStyle.None; AllowsTransparency = true;
+        Width = 1; Height = 36; WindowStyle = WindowStyle.None; AllowsTransparency = true;
         Background = Brushes.Transparent; ShowInTaskbar = false; ShowActivated = false; Topmost = true; ResizeMode = ResizeMode.NoResize;
-        var ring = new Grid { Width = 30, Height = 30, Margin = new Thickness(0, 0, 8, 0) };
-        ring.Children.Add(new Ellipse { Stroke = new SolidColorBrush(Color.FromRgb(53, 59, 61)), StrokeThickness = 4 });
-        ring.Children.Add(arc);
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-        row.Children.Add(ring); row.Children.Add(percentage);
+        FrameworkElement Provider(Path providerArc, TextBlock number, string name, bool claude)
+        {
+            var ring = new Grid { Width = 30, Height = 30, Margin = new Thickness(0, 0, 8, 0) };
+            ring.Children.Add(new Ellipse { Stroke = new SolidColorBrush(Color.FromRgb(53, 59, 61)), StrokeThickness = 4 });
+            ring.Children.Add(providerArc);
+            var group = new StackPanel { Orientation = Orientation.Horizontal, Background = Brushes.Transparent, ToolTip = name + " - 5-hour quota remaining" };
+            group.Children.Add(ring); group.Children.Add(number);
+            group.MouseEnter += (_, _) => { showingClaude = claude; if (IsLoaded) ShowDetail(); };
+            return group;
+        }
+        row.Children.Add(Provider(arc, percentage, "Codex", false));
+        row.Children.Add(providerGap);
+        row.Children.Add(Provider(claudeArc, claudePercentage, "Claude", true));
         // Fully transparent pixels in a layered window pass pointer input to Explorer.
         // A nearly transparent surface gives the whole overlay a dependable hover target.
         var hitSurface = new Grid { Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)) };
@@ -104,12 +118,17 @@ internal sealed class TaskbarWindow : Window
     public void ApplyZoom()
     {
         var zoom = prefs.TaskbarZoom;
-        Width = 100 * zoom; Height = 36 * zoom;
+        providerGap.Width = prefs.TaskbarGapPixels;
+        Height = 36 * zoom;
         if (Content is Grid surface && surface.Children[0] is StackPanel row)
+        {
             row.LayoutTransform = new ScaleTransform(zoom, zoom);
+            row.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Width = Math.Max(1, row.DesiredSize.Width);
+        }
         Place();
     }
-    public void Update(MonitorView next) { view = next; DrawRing(); if (detail.IsVisible) DrawDetails(); }
+    public void Update(MonitorView next, MonitorView claude) { view = next; claudeView = claude; DrawRing(); if (detail.IsVisible) DrawDetails(); }
     public void Tick()
     {
         if (detail.IsVisible) DrawDetails();
@@ -118,12 +137,19 @@ internal sealed class TaskbarWindow : Window
     private void DrawRing()
     {
         lastPaint = DateTimeOffset.UtcNow;
-        var five = FiveHour();
-        var stale = view.Stale || view.Snapshot is { } s && DateTimeOffset.UtcNow - s.FetchedAt > TimeSpan.FromMinutes(6);
+        PaintRing(view, arc, percentage, Color.FromRgb(79, 159, 133));
+        PaintRing(claudeView, claudeArc, claudePercentage, Color.FromRgb(217, 119, 87));
+        ApplyZoom();
+    }
+    private static void PaintRing(MonitorView value, Path arc, TextBlock percentage, Color color)
+    {
+        var five = value.Snapshot?.Buckets.SelectMany(b => b.Windows).FirstOrDefault(w => w.WindowDurationMins == 300);
+        var stale = value.Stale || value.Snapshot is { } s && DateTimeOffset.UtcNow - s.FetchedAt > TimeSpan.FromMinutes(6);
         var remaining = five?.RemainingPercent;
-        percentage.Text = remaining is null ? "—" : QuotaWindow.Percent(remaining);
+        percentage.Text = remaining is null ? "\u2014" : remaining.Value.ToString("0.#") + "%";
         percentage.Foreground = stale ? new SolidColorBrush(Color.FromRgb(145, 147, 147)) : Brushes.White;
-        arc.Stroke = stale ? new SolidColorBrush(Color.FromRgb(95, 104, 100)) : new SolidColorBrush(Color.FromRgb(79, 159, 133));
+        arc.Stroke = new SolidColorBrush(color);
+        arc.Opacity = stale ? .45 : 1;
         var portion = Math.Clamp(remaining ?? 0, 0, 100);
         if (portion >= 99.999) { arc.Data = new EllipseGeometry(new Point(15, 15), 13, 13); return; }
         if (portion <= 0) { arc.Data = Geometry.Empty; return; }
@@ -132,22 +158,24 @@ internal sealed class TaskbarWindow : Window
         figure.Segments.Add(new ArcSegment(new Point(15 + 13 * Math.Cos(radians), 15 + 13 * Math.Sin(radians)), new Size(13, 13), 0, portion > 50, SweepDirection.Clockwise, true));
         arc.Data = new PathGeometry(new[] { figure });
     }
-    private QuotaWindow? FiveHour() => view.Snapshot?.Buckets.SelectMany(b => b.Windows).FirstOrDefault(w => w.WindowDurationMins == 300);
     private void DrawDetails()
     {
+        var view = showingClaude ? claudeView : this.view;
+        var accent = showingClaude ? "#D97757" : "#4F9F85";
         entries.Children.Clear();
-        entries.Children.Add(Label("CODEX QUOTA", 12, "#C4CECB", new Thickness(0, 0, 0, 9)));
+        entries.Children.Add(Label(showingClaude ? "CLAUDE QUOTA" : "CODEX QUOTA", 12, accent, new Thickness(0, 0, 0, 9)));
         if (view.Snapshot is not { Buckets.Count: > 0 } s) entries.Children.Add(Label(view.Connection + " · Open Settings from the tray", 11, "#9EA8A5", new Thickness(0, 0, 0, 10)));
         else foreach (var bucket in s.Buckets)
             foreach (var w in bucket.Windows)
             {
                 entries.Children.Add(Label(bucket.Name + " · " + w.DurationLabel, 12, "#DAE3DF", new Thickness(0, 8, 0, 4)));
-                entries.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = Math.Clamp(w.RemainingPercent ?? 0, 0, 100), Height = 4, Foreground = new SolidColorBrush(Color.FromRgb(79, 159, 133)), Background = new SolidColorBrush(Color.FromRgb(43, 48, 49)), BorderThickness = new Thickness(0) });
-                entries.Children.Add(Label(w.RemainingPercent is null ? "Quota remaining unavailable" : QuotaWindow.Percent(w.RemainingPercent) + " quota remaining", 12, "#97C5AE", new Thickness(0, 5, 0, 3)));
+                entries.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = Math.Clamp(w.RemainingPercent ?? 0, 0, 100), Height = 4, Foreground = (Brush)new BrushConverter().ConvertFromString(accent)!, Background = new SolidColorBrush(Color.FromRgb(43, 48, 49)), BorderThickness = new Thickness(0) });
+                entries.Children.Add(Label(w.RemainingPercent is null ? "Quota remaining unavailable" : QuotaWindow.Percent(w.RemainingPercent) + " quota remaining", 12, accent, new Thickness(0, 5, 0, 3)));
                 entries.Children.Add(Label("Resets " + w.ResetLocal(TimeZoneInfo.Local), 10, "#9CA7A3", new Thickness(0)));
                 entries.Children.Add(Label(w.Countdown(DateTimeOffset.UtcNow), 11, "#9CA7A3", new Thickness(0, 1, 0, 9)));
             }
-        entries.Children.Add(Label((view.Stale ? "Stale · " : "") + view.Connection + " · Updated " + (view.Snapshot?.FetchedAt.ToLocalTime().ToString("h:mm:ss tt") ?? "unavailable"), 10, "#82908A", new Thickness(0, 5, 0, 0)));
+        entries.Children.Add(Label(view.Detail, 10, "#82908A", new Thickness(0, 5, 0, 0)));
+        entries.Children.Add(Label((view.Stale || view.Snapshot is { } snapshot && DateTimeOffset.UtcNow - snapshot.FetchedAt > TimeSpan.FromMinutes(6) ? "Stale · " : "") + view.Connection + " · Updated " + (view.Snapshot?.FetchedAt.ToLocalTime().ToString("h:mm:ss tt") ?? "unavailable"), 10, "#82908A", new Thickness(0, 5, 0, 0)));
     }
     private static TextBlock Label(string value, double size, string color, Thickness margin) => new() { Text = value, FontSize = size, Margin = margin, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)new BrushConverter().ConvertFromString(color)! };
     public void CloseAll() { hideTimer.Stop(); detail.Close(); Close(); }

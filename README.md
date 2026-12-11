@@ -1,15 +1,15 @@
 # Agent Usage
 
-**See your remaining Codex quota and reset times on Windows and Linux.**
+**See your remaining Codex quota on Windows and Linux, plus Claude Code limits on Windows.**
 
 [Releases](https://github.com/kaveesha-neth/agent-usage/releases) · [Windows setup](#windows-setup) · [Linux setup](#linux-setup) · [Development](Source/README.md)
 
-Agent Usage currently supports the official Codex CLI. Both applications appear as **Codex Usage** and reuse your ChatGPT sign-in. They read reported quota without making model requests or estimating message counts.
+Agent Usage supports the official Codex CLI on both platforms and Claude Code subscription usage on Windows. Both applications appear as **Codex Usage**. Codex reuses your ChatGPT sign-in; the Windows Claude integration reads Claude Code's existing sign-in. They read reported quota without making model requests or estimating message counts.
 
 | Windows | Linux / GNOME |
 | --- | --- |
 | Desktop widget with quota bars, reset times, and countdowns. | Top-bar indicator with five-hour (`5h`) and weekly (`W`) quota rings. |
-| Optional taskbar ring with hover details. | Click for quota bars, reset times, and countdowns. |
+| Optional Codex and Claude taskbar rings with hover details. | Click for quota bars, reset times, and countdowns. |
 | Portable `CodexUsage.exe`; no separate .NET installation. | Archive with a GNOME extension, prebuilt helper, and per-user installer. |
 | [Windows guide](Source/windows/README.md) | [Linux guide](Source/linux/README.md) |
 

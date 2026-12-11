@@ -42,6 +42,40 @@ state.Success(multi); Check(!state.Stale && state.Connection == "Connected", "Su
 Check(state.IsStale(multi.FetchedAt.AddMinutes(7)), "Silent connection becomes stale after freshness threshold");
 state.Clear("Sign in required"); Check(state.Snapshot is null, "Sign-out clears cached view");
 Check(RetryPolicy.Delay(0, 0) >= TimeSpan.FromSeconds(.8) && RetryPolicy.Delay(7, 1) <= TimeSpan.FromSeconds(144) && RetryPolicy.Delay(2, 0) < RetryPolicy.Delay(2, 1), "Bounded exponential retry and jitter");
+// Claude quota parsing and read-only HTTP behavior use synthetic credentials only.
+using (var json = JsonDocument.Parse("""{"five_hour":{"utilization":32.5,"resets_at":"2026-12-11T18:20:00+00:00"},"seven_day":{"utilization":101,"resets_at":null},"seven_day_sonnet":null,"seven_day_opus":{"utilization":"4","resets_at":"invalid"},"seven_day_breakdown":{"rows":[]},"extra_usage":{"utilization":99}}"""))
+{
+    var claude = ClaudeUsageAdapter.Parse(json.RootElement, DateTimeOffset.UtcNow);
+    Check(claude.Buckets.Count == 3, "Claude retains session, weekly and model quotas, excludes breakdown and billing");
+    Check(claude.Buckets[0].Windows[0].RemainingPercent == 67.5 && claude.Buckets[0].Windows[0].WindowDurationMins == 300, "Claude utilization is percent used, preserves fractions");
+    Check(claude.Buckets[0].Windows[0].ResetUtc == new DateTimeOffset(2026, 12, 11, 18, 20, 0, TimeSpan.Zero), "Claude ISO reset converted to UTC");
+    Check(claude.Buckets[1].Windows[0].RemainingPercent == 0 && claude.Buckets[1].Windows[0].WindowDurationMins == 10080, "Claude over-limit weekly quota clamps remaining to zero");
+    Check(claude.Buckets[2].Windows[0].UsedPercent is null && claude.Buckets[2].Windows[0].ResetUtc is null, "Claude malformed values stay unavailable");
+}
+var credentialFile = Path.Combine(Path.GetTempPath(), "claude-widget-tests-" + Guid.NewGuid().ToString("N"));
+try
+{
+    await File.WriteAllTextAsync(credentialFile, """{"claudeAiOauth":{"accessToken":"synthetic-test-token","subscriptionType":"pro"}}""");
+    foreach (var code in new[] { System.Net.HttpStatusCode.OK, System.Net.HttpStatusCode.Unauthorized, System.Net.HttpStatusCode.Forbidden, System.Net.HttpStatusCode.TooManyRequests, System.Net.HttpStatusCode.InternalServerError })
+    {
+        var handler = new ClaudeHandler(code);
+        using var http = new HttpClient(handler);
+        await using var claudeMonitor = new ClaudeUsageMonitor(credentialFile, http);
+        await claudeMonitor.PollAsync();
+        Check(handler.Requests == 1 && handler.ValidRequest, "Claude sends authenticated usage GET only: " + code);
+        Check(code == System.Net.HttpStatusCode.OK ? claudeMonitor.View.Snapshot?.Buckets[0].Windows[0].RemainingPercent == 68 : claudeMonitor.View.Snapshot is null, "Claude success or honest unavailable state: " + code);
+        Check(code is not (System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden) || claudeMonitor.View.Connection == "Sign in required", "Claude authentication failures require CLI sign-in: " + code);
+        await claudeMonitor.PollAsync();
+        Check(handler.Requests == 1, "Claude repeated refresh respects minimum interval/cooldown: " + code);
+        Check(!claudeMonitor.View.Detail.Contains("synthetic-test-token"), "Claude diagnostics exclude credentials: " + code);
+    }
+    using var missingHttp = new HttpClient(new ClaudeHandler(System.Net.HttpStatusCode.OK));
+    await using var missingMonitor = new ClaudeUsageMonitor(credentialFile + ".missing", missingHttp);
+    await missingMonitor.PollAsync();
+    Check(missingMonitor.View.Connection == "Sign in required" && missingMonitor.View.Snapshot is null, "Missing Claude credentials request sign-in without fabricated quota");
+    Check((await File.ReadAllTextAsync(credentialFile)).Contains("synthetic-test-token"), "Claude credentials remain unchanged");
+}
+finally { File.Delete(credentialFile); }
 var file = Path.Combine(Path.GetTempPath(), "codex-widget-tests-" + Guid.NewGuid().ToString("N"));
 ProcessStartInfo FakeStart()
 {
@@ -99,5 +133,19 @@ static async Task FakeServer()
             Console.WriteLine("{\"method\":\"account/rateLimits/updated\",\"params\":{\"rateLimits\":{\"limitId\":\"codex\",\"primary\":{\"usedPercent\":8}}}}");
             if (++reads >= 2) return; // Notification asks for reconciliation, then exercise EOF.
         }
+    }
+}
+
+sealed class ClaudeHandler(System.Net.HttpStatusCode code) : HttpMessageHandler
+{
+    public int Requests { get; private set; }
+    public bool ValidRequest { get; private set; }
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Requests++;
+        ValidRequest = request.Method == HttpMethod.Get && request.RequestUri?.AbsoluteUri == "https://api.anthropic.com/api/oauth/usage"
+            && request.Headers.Authorization?.ToString() == "Bearer synthetic-test-token"
+            && request.Headers.GetValues("anthropic-beta").Single() == "oauth-2025-04-20";
+        return Task.FromResult(new HttpResponseMessage(code) { Content = new StringContent("""{"five_hour":{"utilization":32,"resets_at":"2026-12-11T18:20:00Z"}}""") });
     }
 }

@@ -18,6 +18,8 @@ internal sealed class WidgetWindow : Window
 {
     private readonly Preferences prefs = Preferences.Load();
     private readonly UsageMonitor monitor;
+    private readonly ClaudeUsageMonitor claudeMonitor = new();
+    private MonitorView claudeView = new(null, "Connecting", false, "Reading Claude Code sign-in...", null);
     private readonly DesktopHost host;
     private readonly Forms.NotifyIcon tray;
     private readonly bool mock;
@@ -62,12 +64,13 @@ internal sealed class WidgetWindow : Window
         tray.DoubleClick += (_, _) => Dispatcher.BeginInvoke(new Action(OpenSettings));
         RebuildMenus();
         monitor.Changed += value => Dispatcher.BeginInvoke(new Action(() => Render(value)));
+        claudeMonitor.Changed += value => Dispatcher.BeginInvoke(new Action(() => { claudeView = value; Render(view); }));
         timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) }; timer.Tick += (_, _) => Tick();
         SourceInitialized += (_, _) => host.Initialize();
         Loaded += async (_, _) =>
         {
             host.Place(); timer.Start();
-            if (mock) Render(Demo()); else { monitor.Start(); await InspectVersion(); }
+            if (mock) { claudeView = ClaudeDemo(); Render(Demo()); } else { monitor.Start(); claudeMonitor.Start(); await InspectVersion(); }
             ApplyTaskbarMode();
         };
         SystemEvents.PowerModeChanged += PowerChanged;
@@ -78,6 +81,7 @@ internal sealed class WidgetWindow : Window
             timer.Stop(); SystemEvents.PowerModeChanged -= PowerChanged; SystemEvents.DisplaySettingsChanged -= DisplaysChanged;
             tray.Visible = false; tray.Dispose(); settings?.Close(); taskbar?.CloseAll(); host.Dispose();
             await monitor.DisposeAsync();
+            await claudeMonitor.DisposeAsync();
             if (!exiting && !Program.SessionEnding)
             {
                 // Explorer can destroy a cross-process child HWND. Recreate a fresh WPF window.
@@ -122,11 +126,40 @@ internal sealed class WidgetWindow : Window
                 rows.Children.Add(group);
             }
         }
+        RenderClaude();
         footer.Text = value.Snapshot is { } snapshot ? (mock ? "SYNTHETIC · " : "Updated ") + snapshot.FetchedAt.ToLocalTime().ToString("h:mm:ss tt") : "No successful refresh";
         footer.ToolTip = value.Snapshot?.FetchedAt.ToLocalTime().ToString("F zzz");
-        taskbar?.Update(value);
+        taskbar?.Update(value, claudeView);
         Tick(); UpdateDiagnostics();
     }
+    private void RenderClaude()
+    {
+        var heading = Text("CLAUDE USAGE - " + (claudeView.Stale ? "Stale - " : "") + (mock ? "DEMO" : claudeView.Connection), 12, "#D97757", FontWeights.SemiBold);
+        heading.Margin = new Thickness(0, 10, 0, 8); rows.Children.Add(heading);
+        if (claudeView.Snapshot is not { Buckets.Count: > 0 } snapshot)
+        {
+            var message = Text(claudeView.Snapshot is null ? claudeView.Detail : "No Claude quota windows returned.", 11, "#AAB9C9");
+            message.TextWrapping = TextWrapping.Wrap; rows.Children.Add(message); return;
+        }
+        foreach (var bucket in snapshot.Buckets)
+            foreach (var w in bucket.Windows)
+            {
+                var group = new StackPanel { Margin = new Thickness(0, 3, 0, 12) };
+                group.Children.Add(Text(bucket.Name + " - " + w.DurationLabel, 11, "#DCE8F3"));
+                if (w.RemainingPercent is { } remaining)
+                    group.Children.Add(new ProgressBar { Minimum = 0, Maximum = 100, Value = Math.Clamp(remaining, 0, 100), Height = 3, BorderThickness = new Thickness(0), Foreground = ColorBrush("#D97757"), Background = ColorBrush("#49332D"), Margin = new Thickness(0, 8, 0, 6) });
+                group.Children.Add(Text(w.UsedPercent.HasValue ? $"{QuotaWindow.Percent(w.UsedPercent)} used - {QuotaWindow.Percent(w.RemainingPercent)} quota remaining" : "Usage unavailable", 11, "#D1E0EC"));
+                var reset = Text("Resets " + w.ResetLocal(TimeZoneInfo.Local), 10, "#94A8BA"); reset.TextWrapping = TextWrapping.Wrap; group.Children.Add(reset);
+                var countdown = Text(w.Countdown(DateTimeOffset.UtcNow), 11, "#D97757"); countdowns.Add((countdown, w)); group.Children.Add(countdown);
+                rows.Children.Add(group);
+            }
+        rows.Children.Add(Text("Claude updated " + snapshot.FetchedAt.ToLocalTime().ToString("h:mm:ss tt"), 10, "#93A3B5"));
+    }
+    private static MonitorView ClaudeDemo() => new(new UsageSnapshot(DateTimeOffset.UtcNow, new[]
+    {
+        new QuotaBucket("five_hour", "Claude session", new[] { new QuotaWindow("five_hour", 32, 300, DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds()) }),
+        new QuotaBucket("seven_day", "Claude weekly (all models)", new[] { new QuotaWindow("seven_day", 47, 10080, DateTimeOffset.UtcNow.AddDays(4).ToUnixTimeSeconds()) })
+    }), "DEMO", false, "Synthetic Claude data. No account connection.", "Demo");
     private void RebuildMenus()
     {
         var menu = new ContextMenu(); var trayMenu = new Forms.ContextMenuStrip();
@@ -135,7 +168,7 @@ internal sealed class WidgetWindow : Window
             var item = new MenuItem { Header = title, IsEnabled = enabled }; item.Click += (_, _) => action(); menu.Items.Add(item);
             var trayItem = new Forms.ToolStripMenuItem(title) { Enabled = enabled }; trayItem.Click += (_, _) => Dispatcher.BeginInvoke(action); trayMenu.Items.Add(trayItem);
         }
-        Add("Refresh", () => { if (mock) Render(Demo()); else monitor.Refresh(); });
+        Add("Refresh", () => { if (mock) Render(Demo()); else { monitor.Refresh(); claudeMonitor.Refresh(); } });
         Add(prefs.Locked ? "Unlock position" : "Lock position", () => { prefs.Locked = !prefs.Locked; prefs.Save(); RebuildMenus(); });
         Add(through ? "Disable click-through (restore selection)" : "Enable click-through", () => { through = !through; host.ApplyClickThrough(through); RebuildMenus(); });
         Add("Settings", OpenSettings);
@@ -152,7 +185,7 @@ internal sealed class WidgetWindow : Window
         if (prefs.TaskbarEnabled)
         {
             taskbar ??= new TaskbarWindow(prefs, OpenSettings);
-            taskbar.Show(); taskbar.Update(view); taskbar.Place();
+            taskbar.Show(); taskbar.Update(view, claudeView); taskbar.Place();
         }
         else
         {
@@ -174,7 +207,7 @@ internal sealed class WidgetWindow : Window
         transparent.Checked += (_, _) => { prefs.TransparentBackground = true; prefs.Save(); ApplyPanelAppearance(); };
         transparent.Unchecked += (_, _) => { prefs.TransparentBackground = false; prefs.Save(); ApplyPanelAppearance(); };
         panel.Children.Add(transparent);
-        var taskbarToggle = new CheckBox { Content = "Taskbar widget (ring and 5-hour quota remaining)", IsChecked = prefs.TaskbarEnabled, Margin = new Thickness(0, 0, 0, 8) };
+        var taskbarToggle = new CheckBox { Content = "Taskbar widget (Codex and Claude 5-hour rings)", IsChecked = prefs.TaskbarEnabled, Margin = new Thickness(0, 0, 0, 8) };
         taskbarToggle.Checked += (_, _) => { prefs.TaskbarEnabled = true; prefs.Save(); ApplyTaskbarMode(); RebuildMenus(); };
         taskbarToggle.Unchecked += (_, _) => { prefs.TaskbarEnabled = false; prefs.Save(); ApplyTaskbarMode(); RebuildMenus(); };
         panel.Children.Add(taskbarToggle);
@@ -187,6 +220,13 @@ internal sealed class WidgetWindow : Window
         var taskbarZoom = new Slider { Minimum = 50, Maximum = 200, Value = prefs.TaskbarZoom * 100, TickFrequency = 10, IsSnapToTickEnabled = true };
         taskbarZoom.ValueChanged += (_, _) => { prefs.TaskbarZoom = taskbarZoom.Value / 100; zoomLabel.Text = $"Taskbar zoom: {prefs.TaskbarZoom:P0}"; prefs.Save(); taskbar?.ApplyZoom(); };
         panel.Children.Add(taskbarZoom);
+        var gapLabel = new TextBlock { Text = $"Spacing between providers: {prefs.TaskbarGapPixels} px", Margin = new Thickness(0, 12, 0, 4) };
+        panel.Children.Add(gapLabel);
+        var taskbarGap = new Slider { Minimum = 0, Maximum = 200, Value = prefs.TaskbarGapPixels, TickFrequency = 1, SmallChange = 1, LargeChange = 10, IsSnapToTickEnabled = true };
+        System.Windows.Automation.AutomationProperties.SetName(taskbarGap, "Spacing between providers (pixels)");
+        taskbarGap.ValueChanged += (_, _) => { prefs.TaskbarGapPixels = (int)taskbarGap.Value; gapLabel.Text = $"Spacing between providers: {prefs.TaskbarGapPixels} px"; prefs.Save(); taskbar?.ApplyZoom(); };
+        panel.Children.Add(taskbarGap);
+        panel.Children.Add(new TextBlock { Text = "0 px removes the gap. Spacing scales with taskbar zoom. Changes save immediately.", FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 12) });
         diagnostics = Text("", 12, "#24394C"); diagnostics.TextWrapping = TextWrapping.Wrap; panel.Children.Add(diagnostics);
         panel.Children.Add(new TextBlock { Text = "Native Codex executable (leave blank for detection)", Margin = new Thickness(0, 18, 0, 5) });
         var path = new TextBox { Text = prefs.CodexPath ?? "", MinWidth = 360 }; panel.Children.Add(path);
@@ -206,7 +246,7 @@ internal sealed class WidgetWindow : Window
     {
         if (diagnostics is null) return;
         string detected; try { detected = prefs.FindCodex(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { detected = "Not found. Select native codex.exe below."; }
-        diagnostics.Text = $"{(mock ? "DEMO: NO ACCOUNT CONNECTION" : view.Connection)}\n{view.Detail}\nPlan: {view.Plan ?? "Unavailable"}\nPlacement: {host.Mode}\nCLI: {cliVersion}\n{detected}\nTimezone: {TimeZoneInfo.Local.DisplayName}";
+        diagnostics.Text = $"{(mock ? "DEMO: NO ACCOUNT CONNECTION" : view.Connection)}\n{view.Detail}\nPlan: {view.Plan ?? "Unavailable"}\nPlacement: {host.Mode}\nCLI: {cliVersion}\n{detected}\nClaude: {claudeView.Connection}\n{claudeView.Detail}\nTimezone: {TimeZoneInfo.Local.DisplayName}";
     }
     private async Task InspectVersion()
     {
@@ -240,7 +280,7 @@ internal sealed class WidgetWindow : Window
         catch (Exception e) when (e is IOException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         { MessageBox.Show("The action could not complete (" + e.GetType().Name + "). Check the native Codex path and managed account sign-in.", "Codex Usage"); }
     }
-    private void PowerChanged(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) Dispatcher.BeginInvoke(new Action(() => { if (!mock) monitor.Refresh(); host.Attach(); taskbar?.Place(); })); }
+    private void PowerChanged(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) Dispatcher.BeginInvoke(new Action(() => { if (!mock) { monitor.Refresh(); claudeMonitor.Refresh(); } host.Attach(); taskbar?.Place(); })); }
     private void DisplaysChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(new Action(() => { host.Place(); taskbar?.Place(); }));
     private static MonitorView Demo() => new(new UsageSnapshot(DateTimeOffset.UtcNow, [new("demo_general", "DEMO · General", [new("primary", 47.25, 300, DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds()), new("secondary", 16, 10080, DateTimeOffset.UtcNow.AddDays(3).ToUnixTimeSeconds())]), new("demo_extra", "DEMO · Additional bucket", [new("primary", null, null, null)])]), "DEMO", false, "Synthetic values only. App-server is not started; no live cache is read or written.", null);
     private static SolidColorBrush ColorBrush(string value) => (SolidColorBrush)new BrushConverter().ConvertFromString(value)!;

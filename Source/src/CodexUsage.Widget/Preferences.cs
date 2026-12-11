@@ -17,11 +17,12 @@ internal sealed class Preferences
     public bool TransparentBackground { get; set; }
     public bool TaskbarEnabled { get; set; }
     public int TaskbarOffsetPixels { get; set; } = 215;
+    public int TaskbarGapPixels { get; set; } = 12;
     public double TaskbarZoom { get; set; } = 1;
     public string? CodexPath { get; set; }
     public static Preferences Load()
     {
-        try { var p = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(Path.Combine(Folder, "preferences.json"))) ?? new(); if (!double.IsFinite(p.X)) p.X = .98; if (!double.IsFinite(p.Y)) p.Y = .025; p.TaskbarOffsetPixels = Math.Clamp(p.TaskbarOffsetPixels, 0, 800); p.TaskbarZoom = double.IsFinite(p.TaskbarZoom) ? Math.Clamp(p.TaskbarZoom, .5, 2) : 1; return p; }
+        try { var p = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(Path.Combine(Folder, "preferences.json"))) ?? new(); if (!double.IsFinite(p.X)) p.X = .98; if (!double.IsFinite(p.Y)) p.Y = .025; p.TaskbarGapPixels = Math.Clamp(p.TaskbarGapPixels, 0, 200); p.TaskbarOffsetPixels = Math.Clamp(p.TaskbarOffsetPixels, 0, 800); p.TaskbarZoom = double.IsFinite(p.TaskbarZoom) ? Math.Clamp(p.TaskbarZoom, .5, 2) : 1; return p; }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }
     }
     public void Save()

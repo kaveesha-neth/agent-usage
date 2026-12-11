@@ -16,9 +16,19 @@ Drag the desktop widget to position it. Right-click it or open its tray icon for
 
 The desktop shows every reported quota bucket and window, including remaining quota, local reset times, countdowns, and connection freshness. Unreported fields remain unavailable. Remaining quota is `max(0, 100 - usedPercent)`; bar rendering is clamped to 0–100. The widget does not invent daily, weekly, monthly, or message counts.
 
-Enable **Taskbar widget** in Settings to display a ring and percentage while keeping the desktop widget visible. The ring currently uses the first reported 300-minute window across all buckets. Without one, it shows an empty ring and an unavailable mark. Hover over the ring, number, or gap for details covering all returned windows. Right-click the taskbar overlay to open Settings.
+Enable **Taskbar widget** in Settings to display two rounded progress rings and percentages while keeping the desktop widget visible. Codex uses green (`#4F9F85`); Claude uses terracotta (`#D97757`). Both show **five-hour quota remaining**, using the first reported 300-minute window. Without that window, the corresponding ring is empty and its percentage unavailable. Hover over each provider for its quota windows, reset times, countdowns, connection state, and last refresh. Right-click the overlay to open Settings.
+
+### Claude Code usage
+
+Install Claude Code and run `claude auth login` if needed. The widget reads `%USERPROFILE%\.claude\.credentials.json` (or `.credentials.json` under `CLAUDE_CONFIG_DIR` when set) and calls the read-only `https://api.anthropic.com/api/oauth/usage` endpoint. Desktop and hover details include reported session, weekly, and model-specific weekly windows. Null windows and unrelated billing/breakdown data are omitted.
+
+Claude refreshes independently every three minutes. Manual refresh has a 30-second minimum interval; HTTP 429 responses use at least five minutes of cooldown and honor longer `Retry-After` values. Network failures retain the last successful snapshot, marked stale, with bounded backoff. Missing or rejected credentials clear Claude data and show sign-in guidance. The widget never writes credentials, refreshes tokens, makes model requests, or persists Claude usage. Open Claude Code to renew an expired sign-in. API keys do not provide subscription limits.
+
+This endpoint is undocumented and can change: [Claude Code quota access discussion](https://github.com/anthropics/claude-code/issues/13585). Demo mode uses synthetic data for both providers without reading Claude credentials or contacting its usage endpoint.
 
 **Taskbar offset** moves the overlay left of the notification area. **Taskbar zoom** scales it from 50% to 200%. These settings save immediately. The overlay does not reserve space, so taskbar icons can overlap it. Placement supports the primary horizontal taskbar; vertical and automatically hidden taskbars are outside this mode.
+
+**Spacing between providers** sets the gap between the Codex percentage and Claude ring from 0 to 200 px, with no additional fixed padding between providers. Set it to **0 px** for no gap. It applies and saves immediately, and scales with taskbar zoom. Both ring centers are empty; hover details identify the provider.
 
 Explorer desktop attachment uses undocumented Windows behavior and can vary with Explorer versions, wallpaper tools, and virtual desktops. In Settings, **Use fallback bottom window** selects a non-topmost alternative after saving and relaunching. Show Desktop can hide the fallback. Open Settings from the tray and choose **Recover widget: disable click-through, unlock, move upper-right** to restore selection and placement.
 

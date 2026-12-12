@@ -34,7 +34,9 @@ public sealed class ClaudeUsageMonitor : IAsyncDisposable
 {
     private readonly HttpClient http;
     private readonly bool ownsHttp;
-    private readonly string credentialsPath;
+    private string credentialsPath;
+    private string? pendingCredentialsPath;
+    private int accountChanged;
     private readonly CancellationTokenSource stop = new();
     private readonly SemaphoreSlim wake = new(0, 1);
     private Task? loop;
@@ -51,15 +53,27 @@ public sealed class ClaudeUsageMonitor : IAsyncDisposable
     }
     public void Start() => loop ??= RunAsync();
     public void Refresh() { try { wake.Release(); } catch (SemaphoreFullException) { } }
+    public void AccountChanged(string? path = null)
+    {
+        if (path is not null) Interlocked.Exchange(ref pendingCredentialsPath, path);
+        Interlocked.Exchange(ref accountChanged, 1);
+        Refresh();
+    }
     private void Publish(MonitorView value) { View = value; Changed?.Invoke(value); }
     private void Clear(string status, string detail) { accountKey = null; Publish(new(null, status, false, detail, null)); }
     public async Task PollAsync(CancellationToken ct = default)
     {
+        if (Interlocked.Exchange(ref accountChanged, 0) != 0)
+        {
+            credentialsPath = Interlocked.Exchange(ref pendingCredentialsPath, null) ?? credentialsPath;
+            nextRead = DateTimeOffset.MinValue; failures = 0;
+            Clear("Checking account", "Reloading Claude Code sign-in...");
+        }
         if (DateTimeOffset.UtcNow < nextRead) return;
         nextRead = DateTimeOffset.UtcNow.AddSeconds(30);
         try
         {
-            if (!File.Exists(credentialsPath)) { Clear("Sign in required", "Run claude auth login in a terminal, then refresh."); return; }
+            if (!File.Exists(credentialsPath)) { Clear("Sign in required", "Choose Sign in to Claude Code in Settings, then complete the login window."); return; }
             using var credentials = JsonDocument.Parse(await File.ReadAllTextAsync(credentialsPath, ct));
             var oauth = UsageAdapter.Get(credentials.RootElement, "claudeAiOauth");
             var token = UsageAdapter.String(oauth, "accessToken");

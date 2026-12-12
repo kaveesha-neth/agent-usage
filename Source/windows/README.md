@@ -20,7 +20,7 @@ Enable **Taskbar widget** in Settings to display two rounded progress rings and 
 
 ### Claude Code usage
 
-Install Claude Code and run `claude auth login` if needed. The widget reads `%USERPROFILE%\.claude\.credentials.json` (or `.credentials.json` under `CLAUDE_CONFIG_DIR` when set) and calls the read-only `https://api.anthropic.com/api/oauth/usage` endpoint. Desktop and hover details include reported session, weekly, and model-specific weekly windows. Null windows and unrelated billing/breakdown data are omitted.
+Install Claude Code and choose **Settings → Claude Code → Sign in to Claude Code** if needed. The widget reads `%USERPROFILE%\.claude\.credentials.json` by default and calls the read-only `https://api.anthropic.com/api/oauth/usage` endpoint. Desktop and hover details include reported session, weekly, and model-specific weekly windows. Null windows and unrelated billing/breakdown data are omitted.
 
 Claude refreshes independently every three minutes. Manual refresh has a 30-second minimum interval; HTTP 429 responses use at least five minutes of cooldown and honor longer `Retry-After` values. Network failures retain the last successful snapshot, marked stale, with bounded backoff. Missing or rejected credentials clear Claude data and show sign-in guidance. The widget never writes credentials, refreshes tokens, makes model requests, or persists Claude usage. Open Claude Code to renew an expired sign-in. API keys do not provide subscription limits.
 
@@ -34,7 +34,15 @@ Explorer desktop attachment uses undocumented Windows behavior and can vary with
 
 ## Account and CLI settings
 
-The widget reuses the CLI's existing managed sign-in. Choose **Sign in with ChatGPT** in the tray menu when needed. Settings also provides cancellation and sign-out. Signing out affects the shared CLI session and other clients using it.
+Settings has separate **Appearance**, **Claude Code**, and **Codex** tabs. Appearance contains desktop/taskbar controls, including spacing and recovery.
+
+The **Claude Code** tab shows connection freshness, plan, last refresh, CLI version, detected executable, configuration folder, and whether credentials exist. It provides sign-in, sign-out, cancellation, usage refresh, installation checking/help, and a link to the Claude usage dashboard. Account actions also appear in the tray menu.
+
+Sign-in/out opens a visible native Claude Code terminal. The widget checks `--help` to select `auth login`/`auth logout` when supported, or interactive `/login`/`/logout` for older versions such as 2.1.23. Complete any terminal prompts and browser sign-in using your Claude subscription. Close the terminal when done, or refresh usage while it remains open. Cancellation closes only the account process launched by this widget; it does not undo an already completed account change. Signing out affects the shared Claude Code sign-in. [Claude CLI reference](https://code.claude.com/docs/en/cli-reference), [authentication guide](https://code.claude.com/docs/en/authentication).
+
+Claude detection checks `%USERPROFILE%\.local\bin\claude.exe`, then `PATH`. Select a custom native `.exe` or configuration folder and choose **Save Claude paths and reconnect** to apply immediately. A blank configuration folder uses `CLAUDE_CONFIG_DIR`, or the user `.claude` directory if unset. The usage monitor and account commands use the same folder. The widget never edits credential files; Claude Code owns account changes.
+
+The **Codex** tab reuses the CLI's managed sign-in. Choose **Sign in with ChatGPT** when needed. It also provides cancellation, sign-out, refresh, a usage-dashboard link, diagnostics, and an executable selector. Signing out affects the shared CLI session and other clients using it.
 
 CLI detection checks `PATH` for `codex.exe` and native executables under the default npm installation. For a custom installation, browse to the native `codex.exe` in Settings, save, quit, and relaunch. The widget does not execute `codex.cmd` or shell scripts. Saving the CLI path or fallback setting does not automatically restart the application.
 

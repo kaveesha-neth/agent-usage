@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using CodexUsage.Core;
 using Microsoft.Win32;
 
 namespace CodexUsage.Widget;
@@ -20,6 +22,9 @@ internal sealed class Preferences
     public int TaskbarGapPixels { get; set; } = 12;
     public double TaskbarZoom { get; set; } = 1;
     public string? CodexPath { get; set; }
+    public string? ClaudePath { get; set; }
+    public string? ClaudeConfigDirectory { get; set; }
+    [JsonIgnore] public string ClaudeFolder => ClaudeCodeCli.ConfigDirectory(ClaudeConfigDirectory);
     public static Preferences Load()
     {
         try { var p = JsonSerializer.Deserialize<Preferences>(File.ReadAllText(Path.Combine(Folder, "preferences.json"))) ?? new(); if (!double.IsFinite(p.X)) p.X = .98; if (!double.IsFinite(p.Y)) p.Y = .025; p.TaskbarGapPixels = Math.Clamp(p.TaskbarGapPixels, 0, 200); p.TaskbarOffsetPixels = Math.Clamp(p.TaskbarOffsetPixels, 0, 800); p.TaskbarZoom = double.IsFinite(p.TaskbarZoom) ? Math.Clamp(p.TaskbarZoom, .5, 2) : 1; return p; }

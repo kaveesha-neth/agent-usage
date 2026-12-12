@@ -14,11 +14,11 @@ using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 namespace CodexUsage.Widget;
-internal sealed class WidgetWindow : Window
+internal sealed partial class WidgetWindow : Window
 {
     private readonly Preferences prefs = Preferences.Load();
     private readonly UsageMonitor monitor;
-    private readonly ClaudeUsageMonitor claudeMonitor = new();
+    private readonly ClaudeUsageMonitor claudeMonitor;
     private MonitorView claudeView = new(null, "Connecting", false, "Reading Claude Code sign-in...", null);
     private readonly DesktopHost host;
     private readonly Forms.NotifyIcon tray;
@@ -32,6 +32,13 @@ internal sealed class WidgetWindow : Window
     private Window? settings;
     private TaskbarWindow? taskbar;
     private TextBlock? diagnostics;
+    private TextBlock? claudeDiagnostics;
+    private readonly List<Button> claudeAccountButtons = new();
+    private Button? claudeCancelButton;
+    private ClaudeInstallation? claudeInstallation;
+    private Process? claudeAccountProcess;
+    private bool claudeInspectRunning, claudeAccountStarting, claudeAccountCancelled;
+    private string claudeCliStatus = "Not inspected yet", claudeAccountStatus = "";
     private string cliVersion = "Not inspected yet";
     private bool through, dragging, exiting;
     private (int X, int Y) dragCursor, dragStart;
@@ -40,6 +47,7 @@ internal sealed class WidgetWindow : Window
     {
         this.mock = mock;
         monitor = new UsageMonitor(prefs.StartInfo, Path.Combine(Preferences.Folder, "usage-cache.json"));
+        claudeMonitor = new ClaudeUsageMonitor(Path.Combine(prefs.ClaudeFolder, ".credentials.json"));
         host = new DesktopHost(this, prefs);
         Title = mock ? "Codex Usage — DEMO" : "Codex Usage";
         Width = 346; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
@@ -70,7 +78,7 @@ internal sealed class WidgetWindow : Window
         Loaded += async (_, _) =>
         {
             host.Place(); timer.Start();
-            if (mock) { claudeView = ClaudeDemo(); Render(Demo()); } else { monitor.Start(); claudeMonitor.Start(); await InspectVersion(); }
+            if (mock) { claudeView = ClaudeDemo(); Render(Demo()); } else { monitor.Start(); claudeMonitor.Start(); await Task.WhenAll(InspectVersion(), InspectClaudeAsync()); }
             ApplyTaskbarMode();
         };
         SystemEvents.PowerModeChanged += PowerChanged;
@@ -100,7 +108,7 @@ internal sealed class WidgetWindow : Window
         var expired = view.Snapshot?.Buckets.SelectMany(b => b.Windows).Any(w => w.ResetUtc is { } r && r <= now) == true;
         status.Text = mock ? "DEMO" : stale ? "Stale · " + view.Connection : expired ? "Refreshing…" : view.Connection;
         footer.Text = (view.Snapshot is { } data ? (mock ? "SYNTHETIC · " : "Updated ") + data.FetchedAt.ToLocalTime().ToString("h:mm:ss tt") : "No successful refresh") + (host.Mode.StartsWith("Fallback", StringComparison.Ordinal) ? " · Fallback mode" : "");
-        if (++ticks % 5 == 0) { host.CheckHost(); UpdateDiagnostics(); }
+        if (++ticks % 5 == 0) { host.CheckHost(); if (!mock && claudeAccountProcess is not null) claudeMonitor.Refresh(); UpdateDiagnostics(); }
     }
     private void Render(MonitorView value)
     {
@@ -173,9 +181,12 @@ internal sealed class WidgetWindow : Window
         Add(through ? "Disable click-through (restore selection)" : "Enable click-through", () => { through = !through; host.ApplyClickThrough(through); RebuildMenus(); });
         Add("Settings", OpenSettings);
         Add(prefs.TaskbarEnabled ? "Disable taskbar widget" : "Enable taskbar widget", () => { prefs.TaskbarEnabled = !prefs.TaskbarEnabled; prefs.Save(); ApplyTaskbarMode(); RebuildMenus(); });
-        Add("Open official usage dashboard", () => OpenUrl("https://chatgpt.com/codex/settings/usage"));
+        Add("Open Codex usage dashboard", () => OpenUrl("https://chatgpt.com/codex/settings/usage"));
         Add("Sign in with ChatGPT", () => _ = Guard(SignIn), !mock);
         Add("Sign out (shared Codex sign-in)", () => _ = Guard(monitor.SignOutAsync), !mock);
+        Add("Open Claude usage dashboard", () => OpenUrl("https://claude.ai/settings/usage"));
+        Add("Sign in to Claude Code", () => _ = GuardClaude(() => RunClaudeAccountAsync(ClaudeAccountAction.Login)), !mock);
+        Add("Sign out of Claude Code", () => _ = GuardClaude(() => RunClaudeAccountAsync(ClaudeAccountAction.Logout)), !mock);
         Add(Preferences.StartsWithWindows ? "Disable Start with Windows" : "Start with Windows", () => _ = Guard(() => { Preferences.StartsWithWindows = !Preferences.StartsWithWindows; RebuildMenus(); return Task.CompletedTask; }), !mock);
         Add("Quit", () => { if (!exiting) { exiting = true; Close(); } });
         ContextMenu = menu; var old = tray.ContextMenuStrip; tray.ContextMenuStrip = trayMenu; old?.Dispose();
@@ -227,26 +238,49 @@ internal sealed class WidgetWindow : Window
         taskbarGap.ValueChanged += (_, _) => { prefs.TaskbarGapPixels = (int)taskbarGap.Value; gapLabel.Text = $"Spacing between providers: {prefs.TaskbarGapPixels} px"; prefs.Save(); taskbar?.ApplyZoom(); };
         panel.Children.Add(taskbarGap);
         panel.Children.Add(new TextBlock { Text = "0 px removes the gap. Spacing scales with taskbar zoom. Changes save immediately.", FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 12) });
-        diagnostics = Text("", 12, "#24394C"); diagnostics.TextWrapping = TextWrapping.Wrap; panel.Children.Add(diagnostics);
-        panel.Children.Add(new TextBlock { Text = "Native Codex executable (leave blank for detection)", Margin = new Thickness(0, 18, 0, 5) });
-        var path = new TextBox { Text = prefs.CodexPath ?? "", MinWidth = 360 }; panel.Children.Add(path);
-        var browse = new Button { Content = "Browse…", Margin = new Thickness(0, 5, 0, 5) }; browse.Click += (_, _) => { var dialog = new OpenFileDialog { Filter = "Codex native executable (*.exe)|*.exe" }; if (dialog.ShowDialog() == true) path.Text = dialog.FileName; }; panel.Children.Add(browse);
-        var fallback = new CheckBox { Content = "Use fallback bottom window (not Explorer attachment)", IsChecked = prefs.Fallback, Margin = new Thickness(0, 10, 0, 10) }; panel.Children.Add(fallback);
-        var save = new Button { Content = "Save settings and restart widget", Padding = new Thickness(10, 5, 10, 5) };
-        save.Click += (_, _) => { prefs.CodexPath = string.IsNullOrWhiteSpace(path.Text) ? null : path.Text.Trim(); prefs.Fallback = fallback.IsChecked == true; prefs.Save(); MessageBox.Show("Settings saved. Quit from the tray, then relaunch the widget.", "Codex Usage"); }; panel.Children.Add(save);
-        void Button(string label, Func<Task> action) { var b = new Button { Content = label, Margin = new Thickness(0, 8, 0, 0), IsEnabled = !mock }; b.Click += async (_, _) => await Guard(action); panel.Children.Add(b); }
-        Button("Sign in with ChatGPT", SignIn); Button("Cancel pending sign-in", monitor.CancelLoginAsync); Button("Sign out of shared Codex account", monitor.SignOutAsync);
+        var fallback = new CheckBox { Content = "Use fallback bottom window (not Explorer attachment)", IsChecked = prefs.Fallback, Margin = new Thickness(0, 10, 0, 10) };
+        fallback.Click += (_, _) => { prefs.Fallback = fallback.IsChecked == true; prefs.Save(); };
+        panel.Children.Add(fallback);
+        panel.Children.Add(new TextBlock { Text = "Restart the widget after changing fallback placement.", FontSize = 11 });
+        void Button(StackPanel target, string label, Func<Task> action)
+        {
+            var button = new Button { Content = label, Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(8, 5, 8, 5), IsEnabled = !mock };
+            button.Click += async (_, _) => await Guard(action); target.Children.Add(button);
+        }
+        var codexPanel = new StackPanel { Margin = new Thickness(20) };
+        codexPanel.Children.Add(new TextBlock { Text = "Codex account", FontSize = 18, FontWeight = FontWeights.SemiBold });
+        diagnostics = Text("", 12, "#24394C"); diagnostics.TextWrapping = TextWrapping.Wrap; diagnostics.Margin = new Thickness(0, 12, 0, 12); codexPanel.Children.Add(diagnostics);
+        codexPanel.Children.Add(new TextBlock { Text = "Native Codex executable (blank for automatic detection)", Margin = new Thickness(0, 8, 0, 5) });
+        var path = new TextBox { Text = prefs.CodexPath ?? "" }; codexPanel.Children.Add(path);
+        var browse = new Button { Content = "Browse for codex.exe", Margin = new Thickness(0, 5, 0, 5) };
+        browse.Click += (_, _) => { var dialog = new OpenFileDialog { Filter = "Codex native executable (*.exe)|*.exe" }; if (dialog.ShowDialog() == true) path.Text = dialog.FileName; }; codexPanel.Children.Add(browse);
+        Button(codexPanel, "Save Codex path (restart required)", () => { prefs.CodexPath = string.IsNullOrWhiteSpace(path.Text) ? null : path.Text.Trim(); prefs.Save(); MessageBox.Show("Codex path saved. Quit from the tray, then relaunch the widget.", "Codex Usage"); return Task.CompletedTask; });
+        Button(codexPanel, "Sign in with ChatGPT", SignIn);
+        Button(codexPanel, "Cancel pending Codex sign-in", monitor.CancelLoginAsync);
+        Button(codexPanel, "Sign out of shared Codex account", monitor.SignOutAsync);
+        Button(codexPanel, "Refresh Codex usage", () => { monitor.Refresh(); return Task.CompletedTask; });
+        Button(codexPanel, "Open Codex usage dashboard", () => { OpenUrl("https://chatgpt.com/codex/settings/usage"); return Task.CompletedTask; });
+        codexPanel.Children.Add(new TextBlock { Text = "Sign-in and sign-out affect the shared Codex CLI account. Subscription quota requires ChatGPT sign-in; API keys use separate billing.", FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) });
+        var claudePanel = BuildClaudeSettings();
         var reset = new Button { Content = "Recover widget: disable click-through, unlock, move upper-right", Margin = new Thickness(0, 12, 0, 0) };
         reset.Click += (_, _) => { through = false; prefs.Locked = false; prefs.X = .98; prefs.Y = .025; prefs.Monitor = null; prefs.Save(); host.ApplyClickThrough(false); host.Attach(); RebuildMenus(); }; panel.Children.Add(reset);
-        var notes = new TextBlock { Text = "Sign-in and sign-out use the CLI's managed account and can affect other Codex clients. No API keys, tokens, threads, model requests, purchases or reset-credit actions.\n\nExplorer attachment is undocumented. If invisible or unreliable, select fallback and restart. Fallback stays behind normal windows but Show Desktop may hide it; restore it with Recover widget. Click-through is never restored at startup.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 15, 0, 0), FontSize = 11 }; panel.Children.Add(notes);
-        settings = new Window { Title = mock ? "Codex Usage Settings — DEMO" : "Codex Usage Settings", Width = 490, Height = 650, MinWidth = 440, MinHeight = 420, Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, WindowStartupLocation = WindowStartupLocation.CenterScreen };
-        settings.Closed += (_, _) => { settings = null; diagnostics = null; }; UpdateDiagnostics(); settings.Show();
+        var notes = new TextBlock { Text = "Explorer attachment is undocumented. If invisible or unreliable, select fallback and restart. Show Desktop may hide the fallback; use Recover widget to restore it. Click-through is never restored at startup.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 15, 0, 0), FontSize = 11 }; panel.Children.Add(notes);
+        var tabs = new TabControl();
+        void Tab(string title, StackPanel content) => tabs.Items.Add(new TabItem { Header = title, Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
+        Tab("Appearance", panel); Tab("Claude Code", claudePanel); Tab("Codex", codexPanel);
+        settings = new Window { Title = mock ? "Codex Usage Settings - DEMO" : "Codex Usage Settings", Width = 560, Height = 720, MinWidth = 460, MinHeight = 420, Content = tabs, WindowStartupLocation = WindowStartupLocation.CenterScreen };
+        settings.Closed += (_, _) => { settings = null; diagnostics = null; claudeDiagnostics = null; claudeAccountButtons.Clear(); claudeCancelButton = null; };
+        UpdateDiagnostics(); settings.Show();
+        if (!mock) _ = InspectClaudeAsync();
     }
     private void UpdateDiagnostics()
     {
-        if (diagnostics is null) return;
-        string detected; try { detected = prefs.FindCodex(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { detected = "Not found. Select native codex.exe below."; }
-        diagnostics.Text = $"{(mock ? "DEMO: NO ACCOUNT CONNECTION" : view.Connection)}\n{view.Detail}\nPlan: {view.Plan ?? "Unavailable"}\nPlacement: {host.Mode}\nCLI: {cliVersion}\n{detected}\nClaude: {claudeView.Connection}\n{claudeView.Detail}\nTimezone: {TimeZoneInfo.Local.DisplayName}";
+        if (diagnostics is not null)
+        {
+            string detected; try { detected = prefs.FindCodex(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { detected = "Not found. Select native codex.exe below."; }
+            diagnostics.Text = $"{(mock ? "DEMO: NO ACCOUNT CONNECTION" : view.Connection)}\n{view.Detail}\nPlan: {view.Plan ?? "Unavailable"}\nCLI: {cliVersion}\n{detected}\nPlacement: {host.Mode}\nTimezone: {TimeZoneInfo.Local.DisplayName}";
+        }
+        UpdateClaudeDiagnostics();
     }
     private async Task InspectVersion()
     {

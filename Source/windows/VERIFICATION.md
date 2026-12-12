@@ -1,5 +1,14 @@
 # Windows verification
 
+## Claude account settings — 12 December 2026
+
+- Added separate Appearance, Claude Code, and Codex tabs. Claude has sign-in, sign-out, cancellation, refresh, installation checking/help, usage dashboard, executable selection, configuration-folder selection, and diagnostics. Saved Claude paths reconnect without a widget restart; account commands use the same configuration folder as the usage monitor.
+- Inspected the installed Claude Code 2.1.23 with `--version` and `--help`. Its help does not list `auth`, so account actions select interactive `/login` or `/logout`. Newer CLIs advertising `auth` use `auth login` or `auth logout` instead. No live login/logout was executed during verification.
+- Release solution build: zero warnings/errors. Assertion/integration runner: **85 checks passed**, including synthetic CLI inspection, modern/legacy account arguments, configuration propagation, owned-process cancellation, and clearing old quota when the account/configuration changes.
+- Self-contained x64 publish succeeded; installed executable matches staged SHA-256 `21e022adbcd2161ee6ab4b13d8cd3acb055627feaa5f9e105dd53f5aa4c609ce`. Restarted the installed widget; retained `Windows-x64/CodexUsage.before-claude-settings.exe`.
+- Windows UI Automation and a screenshot confirmed all three tabs, Claude diagnostics, account controls, executable/configuration selectors, enabled login/logout after CLI inspection, and disabled cancellation when no account action is running. Claude credentials were unchanged across installation and startup inspection.
+- The live Claude usage service returned HTTP 429 during this check. Settings correctly displayed the rate-limit cooldown and automatic retry guidance. Full browser login/logout and cancellation of a live account action still need interactive validation; process handling was exercised with a synthetic CLI to preserve the user's current account.
+
 ## Ring spacing update — 12 December 2026
 
 - Removed the Cx/Cl labels from ring centers and replaced fixed provider widths with measured content widths.

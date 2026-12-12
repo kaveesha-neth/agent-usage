@@ -3,6 +3,9 @@ using System.Reflection;
 using System.Text.Json;
 using CodexUsage.Core;
 
+if (args is ["--version"]) { Console.WriteLine("99.0.0 (Synthetic test CLI)"); return; }
+if (args is ["--help"]) { Console.WriteLine("Commands:\n  auth    Manage authentication"); return; }
+if (args is ["auth", "login"]) { await Task.Delay(TimeSpan.FromMinutes(1)); return; }
 if (args.Contains("--fake-server")) { await FakeServer(); return; }
 var passed = 0;
 void Check(bool value, string name) { if (!value) throw new Exception("FAIL: " + name); Console.WriteLine("PASS: " + name); passed++; }
@@ -52,6 +55,32 @@ using (var json = JsonDocument.Parse("""{"five_hour":{"utilization":32.5,"resets
     Check(claude.Buckets[1].Windows[0].RemainingPercent == 0 && claude.Buckets[1].Windows[0].WindowDurationMins == 10080, "Claude over-limit weekly quota clamps remaining to zero");
     Check(claude.Buckets[2].Windows[0].UsedPercent is null && claude.Buckets[2].Windows[0].ResetUtc is null, "Claude malformed values stay unavailable");
 }
+Check(ClaudeCodeCli.SupportsAuthCommands("Commands:\n  auth [options] Manage authentication\n  doctor Check health"), "Claude CLI detects modern auth commands from help");
+Check(!ClaudeCodeCli.SupportsAuthCommands("Options:\n  --auth-token token\nCommands:\n  setup-token Set up authentication"), "Claude CLI does not invent auth subcommands for older installations");
+var syntheticConfig = Path.Combine(Path.GetTempPath(), "Claude config with spaces & symbols");
+foreach (var modern in new[] { true, false })
+    foreach (var action in new[] { ClaudeAccountAction.Login, ClaudeAccountAction.Logout })
+    {
+        var launch = ClaudeCodeCli.AccountStartInfo(new("C:/synthetic path/claude.exe", "test", modern), syntheticConfig, Path.GetTempPath(), action);
+        Check(!launch.UseShellExecute && !launch.CreateNoWindow && !launch.RedirectStandardOutput && !launch.RedirectStandardInput, "Claude account action owns a visible interactive window: " + modern + " " + action);
+        Check(launch.Environment["CLAUDE_CONFIG_DIR"] == Path.GetFullPath(syntheticConfig), "Claude account action and usage reader share configuration: " + modern + " " + action);
+        Check(launch.ArgumentList.SequenceEqual(modern ? new[] { "auth", action == ClaudeAccountAction.Login ? "login" : "logout" } : new[] { action == ClaudeAccountAction.Login ? "/login" : "/logout" }), "Claude account arguments select supported commands without shell interpolation: " + modern + " " + action);
+    }
+var rejectedAction = false;
+try { ClaudeCodeCli.AccountStartInfo(new("synthetic.exe", "test", true), syntheticConfig, Path.GetTempPath(), (ClaudeAccountAction)99); }
+catch (ArgumentOutOfRangeException) { rejectedAction = true; }
+Check(rejectedAction, "Claude account launcher rejects unsupported actions");
+var fixtureCli = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "CodexUsage.Tests.exe" : "CodexUsage.Tests");
+var inspectedFixture = await ClaudeCodeCli.InspectAsync(fixtureCli);
+Check(inspectedFixture.SupportsAuthCommands && inspectedFixture.Version == "99.0.0 (Synthetic test CLI)", "Claude installation inspection probes help and version without model requests");
+var fixtureStart = ClaudeCodeCli.AccountStartInfo(inspectedFixture, syntheticConfig, Path.GetTempPath(), ClaudeAccountAction.Login);
+fixtureStart.CreateNoWindow = true;
+using (var fixtureProcess = Process.Start(fixtureStart)!)
+{
+    fixtureProcess.Kill(true);
+    await fixtureProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+    Check(fixtureProcess.HasExited, "Cancelling an owned Claude account process terminates the synthetic login");
+}
 var credentialFile = Path.Combine(Path.GetTempPath(), "claude-widget-tests-" + Guid.NewGuid().ToString("N"));
 try
 {
@@ -73,6 +102,13 @@ try
     await using var missingMonitor = new ClaudeUsageMonitor(credentialFile + ".missing", missingHttp);
     await missingMonitor.PollAsync();
     Check(missingMonitor.View.Connection == "Sign in required" && missingMonitor.View.Snapshot is null, "Missing Claude credentials request sign-in without fabricated quota");
+    using var changingHttp = new HttpClient(new ClaudeHandler(System.Net.HttpStatusCode.OK));
+    await using var changingMonitor = new ClaudeUsageMonitor(credentialFile, changingHttp);
+    await changingMonitor.PollAsync();
+    Check(changingMonitor.View.Snapshot is not null, "Claude account-change test starts with a valid snapshot");
+    changingMonitor.AccountChanged(credentialFile + ".new-account");
+    await changingMonitor.PollAsync();
+    Check(changingMonitor.View.Snapshot is null && changingMonitor.View.Connection == "Sign in required", "Claude configuration/account change clears previous quota immediately and reloads credentials");
     Check((await File.ReadAllTextAsync(credentialFile)).Contains("synthetic-test-token"), "Claude credentials remain unchanged");
 }
 finally { File.Delete(credentialFile); }
